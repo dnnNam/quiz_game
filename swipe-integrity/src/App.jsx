@@ -1,0 +1,368 @@
+import { useEffect, useRef, useState } from "react";
+import { sourceArticle, questionOptions } from "./data.js";
+import "./App.css";
+
+const ROWS = 4;
+const COLUMNS = 3;
+const TILE_COUNT = ROWS * COLUMNS;
+const IMAGE = "/puzzle-reference.png";
+
+function shuffledTiles() {
+  const tiles = Array.from({ length: TILE_COUNT }, (_, index) => index);
+  for (let index = tiles.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [tiles[index], tiles[swapIndex]] = [tiles[swapIndex], tiles[index]];
+  }
+  return tiles;
+}
+
+function tileStyle(tile) {
+  const row = Math.floor(tile / COLUMNS);
+  const column = tile % COLUMNS;
+  return {
+    backgroundImage: `url("${IMAGE}")`,
+    backgroundPosition: `${(column / (COLUMNS - 1)) * 100}% ${(row / (ROWS - 1)) * 100}%`,
+  };
+}
+
+function formatTime(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+}
+
+function PuzzleImage({ className = "" }) {
+  return <img className={className} src={IMAGE} alt="Ảnh gợi ý xếp hình về Tổng Bí thư Nguyễn Phú Trọng" />;
+}
+
+export default function App() {
+  const [screen, setScreen] = useState("question");
+  const [answerFeedback, setAnswerFeedback] = useState("");
+  const [showHint, setShowHint] = useState(false);
+  const [pieceOrder, setPieceOrder] = useState(shuffledTiles);
+  const [selectedPiece, setSelectedPiece] = useState(null);
+  const [drag, setDrag] = useState(null);
+  const [dragOverSlot, setDragOverSlot] = useState(null);
+  const [placed, setPlaced] = useState(() => Array(TILE_COUNT).fill(null));
+  const [playerName, setPlayerName] = useState("");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [placementFeedback, setPlacementFeedback] = useState("");
+  const dragRef = useRef(null);
+  const startedAtRef = useRef(null);
+  const completed = placed.every((piece) => piece !== null);
+  const placedCount = placed.filter((piece) => piece !== null).length;
+  const placementFeedbackKind = placementFeedback.startsWith("Chính xác")
+    ? "is-success"
+    : placementFeedback.startsWith("Mảnh này") || placementFeedback.startsWith("Ô này")
+      ? "is-error"
+      : "";
+
+  useEffect(() => {
+    if (screen !== "puzzle" || completed || startedAtRef.current === null) return undefined;
+    const timerId = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
+    }, 250);
+    return () => window.clearInterval(timerId);
+  }, [screen, completed]);
+
+  const selectAnswer = (option) => {
+    if (answerFeedback.startsWith("Đúng")) return;
+    if (!playerName.trim()) {
+      setAnswerFeedback("Nhập tên người chơi trước khi bắt đầu nhé.");
+      return;
+    }
+    if (option.correct) {
+      setAnswerFeedback(`Đúng! Ảnh gợi ý đã mở. Bắt đầu thử thách ${TILE_COUNT} mảnh nhé.`);
+    } else {
+      setAnswerFeedback("Chưa chính xác — thử lại nhé. Đọc kỹ câu trích dẫn gợi ý.");
+    }
+  };
+
+  const placePiece = (tile, slot) => {
+    if (tile === null || completed) return;
+    if (placed[slot] !== null) {
+      setPlacementFeedback("Ô này đã có mảnh ghép. Hãy chọn một ô còn trống.");
+      return;
+    }
+    if (tile !== slot) {
+      setPlacementFeedback("Mảnh này chưa khớp vị trí. Hãy thử một ô khác.");
+      return;
+    }
+
+    setPlaced((current) => current.map((piece, index) => index === slot ? tile : piece));
+    setSelectedPiece(null);
+    setPlacementFeedback("Chính xác! Mảnh ghép đã khớp vị trí.");
+    if (placedCount + 1 === TILE_COUNT && startedAtRef.current !== null) {
+      setElapsedSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
+    }
+  };
+
+  const selectPiece = (tile) => {
+    if (placed.includes(tile)) return;
+    setSelectedPiece(tile);
+    setPlacementFeedback("Đã chọn mảnh ghép. Chạm vào vị trí phù hợp trên bàn.");
+  };
+
+  const handlePointerDown = (event, tile) => {
+    if (placed.includes(tile)) return;
+    event.preventDefault();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const activeDrag = {
+      tile,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      x: event.clientX,
+      y: event.clientY,
+      offsetX: event.clientX - bounds.left,
+      offsetY: event.clientY - bounds.top,
+      width: bounds.width,
+      height: bounds.height,
+      moved: false,
+    };
+    dragRef.current = activeDrag;
+    setDrag(activeDrag);
+    setSelectedPiece(null);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handlePointerMove = (event) => {
+    const currentDrag = dragRef.current;
+    if (!currentDrag || currentDrag.pointerId !== event.pointerId) return;
+    const moved = currentDrag.moved
+      || Math.hypot(event.clientX - currentDrag.startX, event.clientY - currentDrag.startY) > 7;
+    const updatedDrag = { ...currentDrag, x: event.clientX, y: event.clientY, moved };
+    dragRef.current = updatedDrag;
+    setDrag(updatedDrag);
+
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-puzzle-slot]");
+    const slot = target ? Number(target.dataset.puzzleSlot) : null;
+    setDragOverSlot(slot !== null && placed[slot] === null ? slot : null);
+  };
+
+  const handlePointerUp = (event) => {
+    const currentDrag = dragRef.current;
+    if (!currentDrag || currentDrag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    setDrag(null);
+    setDragOverSlot(null);
+
+    if (!currentDrag.moved) {
+      selectPiece(currentDrag.tile);
+      return;
+    }
+
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-puzzle-slot]");
+    if (!target) {
+      setPlacementFeedback("Thả mảnh ghép vào một ô trống trên bàn.");
+      return;
+    }
+    placePiece(currentDrag.tile, Number(target.dataset.puzzleSlot));
+  };
+
+  const cancelDrag = (event) => {
+    if (dragRef.current?.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    setDrag(null);
+    setDragOverSlot(null);
+  };
+
+  const startPuzzle = () => {
+    startedAtRef.current = Date.now();
+    setElapsedSeconds(0);
+    setScreen("puzzle");
+    setAnswerFeedback("");
+  };
+
+  const replay = () => {
+    startedAtRef.current = null;
+    setScreen("question");
+    setAnswerFeedback("");
+    setShowHint(false);
+    setPieceOrder(shuffledTiles());
+    setSelectedPiece(null);
+    setDrag(null);
+    dragRef.current = null;
+    setPlaced(Array(TILE_COUNT).fill(null));
+    setPlayerName("");
+    setElapsedSeconds(0);
+    setPlacementFeedback("");
+  };
+
+  return (
+    <main className="app-shell">
+      <header className="topline">
+        <div className="brand">
+          <span className="brand-mark">✳</span>
+          <span>THỬ THÁCH <b>LIÊM CHÍNH</b></span>
+        </div>
+        <span className="edition">CHƠI CÁ NHÂN <i /> NHÓM 15</span>
+      </header>
+
+      {screen === "question" && (
+        <section className="question-screen">
+          <div className="eyebrow"><span className="eyebrow-dot" /> THỬ THÁCH CÁ NHÂN</div>
+          <h1>Thử thách liêm chính,<br /><em>bản lĩnh của bạn.</em></h1>
+          <p className="lead">Trả lời câu hỏi mở màn, rồi tự mình hoàn thành bức ghép {TILE_COUNT} mảnh.</p>
+
+          <div className="solo-name-field">
+            <label htmlFor="player-name">TÊN NGƯỜI CHƠI</label>
+            <input
+              autoComplete="name"
+              id="player-name"
+              maxLength={40}
+              onChange={(event) => setPlayerName(event.target.value)}
+              placeholder="Nhập tên của bạn"
+              value={playerName}
+            />
+          </div>
+
+          <article className="question-card">
+            <div className="question-number">CÂU HỎI MỞ MÀN <span>01 / 01</span></div>
+            <h2>Câu nói “Lò đã nóng lên rồi thì củi tươi vào cũng phải cháy” gắn với ai?</h2>
+            <div className="answer-list">
+              {questionOptions.map((option) => (
+                <button
+                  className={`answer-option ${answerFeedback.startsWith("Đúng") && option.correct ? "answer-correct" : ""}`}
+                  key={option.label}
+                  onClick={() => selectAnswer(option)}
+                >
+                  <span>{option.label}</span>{option.text}<b>↗</b>
+                </button>
+              ))}
+            </div>
+            {answerFeedback && (
+              <div className={`answer-feedback ${answerFeedback.startsWith("Đúng") ? "is-correct" : ""}`} role="status">
+                <p>{answerFeedback}</p>
+                {answerFeedback.startsWith("Đúng") && (
+                  <div className="unlock-panel">
+                    <div className="unlock-copy">
+                      <span className="unlock-kicker">TƯ LIỆU GỢI Ý ĐÃ MỞ</span>
+                      <strong>“Lò lửa, củi tươi” và thực trạng “Nóng trên, lạnh dưới”</strong>
+                      <a href={sourceArticle} target="_blank" rel="noreferrer">Đọc bài viết VTV · mở trong tab mới ↗</a>
+                    </div>
+                    <PuzzleImage className="unlock-image" />
+                    <button className="primary-button unlock-button" onClick={startPuzzle}>BẮT ĐẦU XẾP HÌNH <span>→</span></button>
+                  </div>
+                )}
+              </div>
+            )}
+          </article>
+          <p className="source-note">Câu hỏi dựa trên nội dung bài viết VTV được dẫn làm tư liệu cho hoạt động.</p>
+        </section>
+      )}
+
+      {screen === "puzzle" && (
+        <section className="puzzle-screen">
+          <div className="puzzle-heading">
+            <div>
+              <div className="eyebrow"><span className="eyebrow-dot" /> THỬ THÁCH CỦA {playerName.trim().toLocaleUpperCase("vi-VN")}</div>
+              <h1>Tự mình<br /><em>hoàn thành bức ghép.</em></h1>
+              <a className="source-link" href={sourceArticle} target="_blank" rel="noreferrer">↗ Tư liệu gợi ý: bài viết trên VTV</a>
+            </div>
+            <div className="puzzle-metrics">
+              <div className="progress-seal"><strong>{placedCount}<small>/{TILE_COUNT}</small></strong><span>MẢNH GHÉP</span></div>
+              <div className="timer-seal"><strong>{formatTime(elapsedSeconds)}</strong><span>THỜI GIAN</span></div>
+            </div>
+          </div>
+
+          <div className="puzzle-layout">
+            <div className="board-column">
+              <div className="section-label">BỨC TRANH CỦA BẠN <span>{placedCount === TILE_COUNT ? "HOÀN THÀNH" : `${TILE_COUNT} MẢNH`}</span></div>
+              <div className="puzzle-board" aria-label={`Bàn ghép hình ${TILE_COUNT} mảnh`}>
+                {placed.map((piece, slot) => (
+                  <button
+                    aria-label={piece === null ? `Vị trí ghép ${slot + 1}` : `Mảnh ghép đã đặt ${slot + 1}`}
+                    className={`puzzle-slot ${piece !== null ? "slot-filled" : ""} ${selectedPiece !== null || drag !== null ? "slot-ready" : ""} ${dragOverSlot === slot ? "slot-over" : ""}`}
+                    data-puzzle-slot={slot}
+                    key={slot}
+                    onClick={() => placePiece(selectedPiece, slot)}
+                    style={piece === null ? undefined : tileStyle(piece)}
+                  >
+                    {piece === null && <span>{String(slot + 1).padStart(2, "0")}</span>}
+                  </button>
+                ))}
+              </div>
+              <div className="board-caption"><span>✳</span> Kéo mảnh vào ô tương ứng, hoặc chạm để chọn.</div>
+            </div>
+
+            <div className="pieces-column">
+              <div className="section-label">MẢNH GHÉP CỦA BẠN <span>{TILE_COUNT - placedCount} CÒN LẠI</span></div>
+              <div className="pieces-tray" aria-label="Các mảnh ghép">
+                {pieceOrder.map((piece) => (
+                  <button
+                    aria-label={`Chọn mảnh ghép ${piece + 1}`}
+                    aria-pressed={selectedPiece === piece}
+                    className={`puzzle-piece ${placed.includes(piece) ? "piece-used" : ""} ${selectedPiece === piece ? "piece-selected" : ""}`}
+                    key={piece}
+                    draggable={false}
+                    onClick={(event) => {
+                      if (event.detail === 0) selectPiece(piece);
+                    }}
+                    onPointerCancel={cancelDrag}
+                    onPointerDown={(event) => handlePointerDown(event, piece)}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    style={tileStyle(piece)}
+                  />
+                ))}
+              </div>
+              {drag?.moved && (
+                <div
+                  aria-hidden="true"
+                  className="drag-preview"
+                  style={{
+                    ...tileStyle(drag.tile),
+                    height: drag.height,
+                    left: drag.x,
+                    top: drag.y,
+                    transform: `translate(${-drag.offsetX}px, ${-drag.offsetY}px) scale(1.06)`,
+                    width: drag.width,
+                  }}
+                />
+              )}
+              <button className="hint-toggle" onClick={() => setShowHint((visible) => !visible)}>
+                {showHint ? "ẨN ẢNH GỢI Ý" : "XEM ẢNH GỢI Ý"} <span>{showHint ? "−" : "+"}</span>
+              </button>
+              {showHint && <PuzzleImage className="reference-image" />}
+              {placementFeedback && (
+                <p className={`placement-feedback ${placementFeedbackKind}`} role="status">
+                  {placementFeedback}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {completed && (
+            <div className="completion-overlay">
+              <div className="completion-notice" role="status" aria-live="polite">
+                <span className="completion-spark">✳</span>
+                <strong>HOÀN THÀNH BỨC TRANH!</strong>
+                <p>{playerName.trim()}, bạn đã xếp đủ {TILE_COUNT} mảnh trong {formatTime(elapsedSeconds)}.</p>
+                <button className="primary-button" onClick={() => setScreen("result")}>
+                  XEM KẾT QUẢ <span>→</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {screen === "result" && (
+        <section className="result-screen">
+          <div className="eyebrow"><span className="eyebrow-dot" /> THỬ THÁCH ĐÃ HOÀN THÀNH</div>
+          <h1>Bạn đã hoàn thành<br /><em>ghép ảnh.</em></h1>
+          <div className="finished-art"><PuzzleImage className="finished-image" /><span>✳</span></div>
+          <p className="result-message">
+            Chúc mừng <strong>{playerName.trim()}</strong>! Bạn đã hoàn thành {TILE_COUNT} mảnh trong <strong>{formatTime(elapsedSeconds)}</strong>.
+          </p>
+          <p className="result-caption">“Tạo ra được xu thế, được phong trào mới là cơ bản.”</p>
+          <a className="source-link result-source" href={sourceArticle} target="_blank" rel="noreferrer">Đọc lại tư liệu VTV ↗</a>
+          <button className="primary-button replay-button" onClick={replay}>CHƠI LẠI <span>↻</span></button>
+        </section>
+      )}
+
+      <footer className="page-footer"><span>THỬ THÁCH LIÊM CHÍNH</span><span>MỖI NGƯỜI MỘT LỰA CHỌN <b>✳</b></span></footer>
+    </main>
+  );
+}
