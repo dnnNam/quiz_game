@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { sourceArticle, questionOptions } from "./data.js";
+import {
+  fetchLeaderboard,
+  getAdminSession,
+  signInAdmin,
+  signOutAdmin,
+  submitLeaderboardScore,
+} from "./supabase.js";
 import "./App.css";
 
-const ROWS = 4;
-const COLUMNS = 3;
+const ROWS = 6;
+const COLUMNS = 4;
 const TILE_COUNT = ROWS * COLUMNS;
 const IMAGE = "/puzzle-reference.png";
 
@@ -35,7 +42,36 @@ function PuzzleImage({ className = "" }) {
   return <img className={className} src={IMAGE} alt="Ảnh gợi ý xếp hình về Tổng Bí thư Nguyễn Phú Trọng" />;
 }
 
+function Leaderboard({ entries, error = "", loading = false }) {
+  return (
+    <section className="leaderboard" aria-labelledby="leaderboard-title">
+      <div className="leaderboard-heading">
+        <div className="eyebrow"><span className="eyebrow-dot" /> THÀNH TÍCH</div>
+        <h2 id="leaderboard-title">Bảng xếp hạng</h2>
+        <p>Ba người chơi hoàn thành nhanh nhất</p>
+      </div>
+      {error && <p className="leaderboard-error" role="alert">{error}</p>}
+      {loading ? (
+        <p className="leaderboard-empty">Đang tải bảng xếp hạng...</p>
+      ) : entries.length === 0 ? (
+        !error && <p className="leaderboard-empty">Chưa có thành tích nào. Hãy là người đầu tiên!</p>
+      ) : (
+        <ol className="leaderboard-list">
+          {entries.map((entry, index) => (
+            <li className={`leaderboard-entry leaderboard-rank-${index + 1}`} key={entry.id}>
+              <span className="leaderboard-rank">{index + 1}</span>
+              <strong className="leaderboard-name">{entry.name}</strong>
+              <span className="leaderboard-time">{formatTime(entry.timeSeconds)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
 export default function App() {
+  const isAdminRoute = window.location.pathname.replace(/\/+$/, "") === "/admin";
   const [screen, setScreen] = useState("question");
   const [answerFeedback, setAnswerFeedback] = useState("");
   const [showHint, setShowHint] = useState(false);
@@ -47,6 +83,14 @@ export default function App() {
   const [playerName, setPlayerName] = useState("");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [placementFeedback, setPlacementFeedback] = useState("");
+  const [scoreSubmissionError, setScoreSubmissionError] = useState("");
+  const [isSavingResult, setIsSavingResult] = useState(false);
+  const [finalResults, setFinalResults] = useState(null);
+  const [isFinalizing, setIsFinalizing] = useState(false);
+  const [finalizationError, setFinalizationError] = useState("");
+  const [adminSession, setAdminSession] = useState({ loading: isAdminRoute, user: null, error: "" });
+  const [adminCredentials, setAdminCredentials] = useState({ email: "", password: "" });
+  const resultRecordedRef = useRef(false);
   const dragRef = useRef(null);
   const startedAtRef = useRef(null);
   const completed = placed.every((piece) => piece !== null);
@@ -56,6 +100,28 @@ export default function App() {
     : placementFeedback.startsWith("Mảnh này") || placementFeedback.startsWith("Ô này")
       ? "is-error"
       : "";
+
+  useEffect(() => {
+    if (!isAdminRoute) return undefined;
+    let active = true;
+    getAdminSession()
+      .then((result) => {
+        if (active) setAdminSession({ ...result, loading: false });
+      })
+      .catch((error) => {
+        console.error("Không thể khôi phục phiên admin.", error);
+        if (active) {
+          setAdminSession({
+            user: null,
+            error: "Không thể kiểm tra đăng nhập. Hãy tải lại trang.",
+            loading: false,
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdminRoute]);
 
   useEffect(() => {
     if (screen !== "puzzle" || completed || startedAtRef.current === null) return undefined;
@@ -174,8 +240,31 @@ export default function App() {
     setAnswerFeedback("");
   };
 
+  const showResult = async () => {
+    if (resultRecordedRef.current) {
+      setScreen("result");
+      return;
+    }
+
+    resultRecordedRef.current = true;
+    setIsSavingResult(true);
+    try {
+      const submission = await submitLeaderboardScore(playerName.trim(), elapsedSeconds);
+      if (submission.error) {
+        setScoreSubmissionError(submission.error);
+      }
+    } catch (error) {
+      console.error("Không thể gửi kết quả lên bảng xếp hạng.", error);
+      setScoreSubmissionError("Không gửi được kết quả lên bảng xếp hạng. Vui lòng kiểm tra kết nối.");
+    } finally {
+      setIsSavingResult(false);
+      setScreen("result");
+    }
+  };
+
   const replay = () => {
     startedAtRef.current = null;
+    resultRecordedRef.current = false;
     setScreen("question");
     setAnswerFeedback("");
     setShowHint(false);
@@ -188,6 +277,135 @@ export default function App() {
     setElapsedSeconds(0);
     setPlacementFeedback("");
   };
+
+  const handleAdminLogin = async (event) => {
+    event.preventDefault();
+    setAdminSession({ loading: true, user: null, error: "" });
+    try {
+      const result = await signInAdmin(adminCredentials.email.trim(), adminCredentials.password);
+      setAdminSession({ ...result, loading: false });
+      if (!result.error) setAdminCredentials((current) => ({ ...current, password: "" }));
+    } catch (error) {
+      console.error("Không thể đăng nhập admin.", error);
+      setAdminSession({
+        loading: false,
+        user: null,
+        error: "Không thể kết nối để đăng nhập. Hãy kiểm tra mạng rồi thử lại.",
+      });
+    }
+  };
+
+  const handleAdminLogout = async () => {
+    try {
+      const result = await signOutAdmin();
+      setAdminSession({ loading: false, user: null, error: result.error });
+      setFinalResults(null);
+    } catch (error) {
+      console.error("Không thể đăng xuất admin.", error);
+      setAdminSession((current) => ({
+        ...current,
+        error: "Không thể đăng xuất. Hãy tải lại trang.",
+      }));
+    }
+  };
+
+  const finishGame = async () => {
+    if (!adminSession.user) return;
+    setIsFinalizing(true);
+    setFinalizationError("");
+    try {
+      const result = await fetchLeaderboard();
+      if (result.error) {
+        setFinalizationError(result.error);
+      } else {
+        setFinalResults({
+          entries: result.entries,
+          capturedAt: new Date().toLocaleString("vi-VN"),
+        });
+      }
+    } catch (error) {
+      console.error("Không thể chốt bảng xếp hạng.", error);
+      setFinalizationError("Không thể tải bảng xếp hạng để chốt kết quả. Hãy thử lại.");
+    } finally {
+      setIsFinalizing(false);
+    }
+  };
+
+  if (isAdminRoute) {
+    return (
+      <main className="app-shell">
+        <header className="topline">
+          <div className="brand">
+            <span className="brand-mark">✳</span>
+            <span>THỬ THÁCH <b>LIÊM CHÍNH</b></span>
+          </div>
+          <span className="edition">ĐIỀU KHIỂN</span>
+        </header>
+        <section className="admin-screen">
+          <div className="eyebrow"><span className="eyebrow-dot" /> CHỐT THÀNH TÍCH</div>
+          <h1>Kết thúc<br /><em>trò chơi.</em></h1>
+          {adminSession.loading ? (
+            <p className="admin-description" role="status">Đang kiểm tra đăng nhập...</p>
+          ) : !adminSession.user ? (
+            <form className="admin-login" onSubmit={handleAdminLogin}>
+              <p className="admin-description">Đăng nhập bằng tài khoản admin đã được cấp quyền trong Supabase.</p>
+              <div className="solo-name-field">
+                <label htmlFor="admin-email">EMAIL ADMIN</label>
+                <input
+                  autoComplete="username"
+                  id="admin-email"
+                  onChange={(event) => setAdminCredentials((current) => ({ ...current, email: event.target.value }))}
+                  required
+                  type="email"
+                  value={adminCredentials.email}
+                />
+              </div>
+              <div className="solo-name-field">
+                <label htmlFor="admin-password">MẬT KHẨU</label>
+                <input
+                  autoComplete="current-password"
+                  id="admin-password"
+                  onChange={(event) => setAdminCredentials((current) => ({ ...current, password: event.target.value }))}
+                  required
+                  type="password"
+                  value={adminCredentials.password}
+                />
+              </div>
+              {adminSession.error && <p className="leaderboard-error" role="alert">{adminSession.error}</p>}
+              <button className="primary-button admin-finish-button" disabled={adminSession.loading} type="submit">
+                ĐĂNG NHẬP
+              </button>
+            </form>
+          ) : (
+            <>
+              <div className="admin-userbar">
+                <span>Admin: {adminSession.user.email}</span>
+                <button className="admin-signout" onClick={handleAdminLogout} type="button">ĐĂNG XUẤT</button>
+              </div>
+              {!finalResults ? (
+                <>
+                  <p className="admin-description">
+                    Bấm nút để lấy top 3 người đã hoàn thành nhanh nhất tại thời điểm này.
+                    Người chơi vẫn có thể tiếp tục chơi; bảng đã chốt sẽ không tự thay đổi.
+                  </p>
+                  {finalizationError && <p className="leaderboard-error" role="alert">{finalizationError}</p>}
+                  <button className="primary-button admin-finish-button" disabled={isFinalizing} onClick={finishGame}>
+                    {isFinalizing ? "ĐANG LẤY KẾT QUẢ..." : "KẾT THÚC & CÔNG BỐ TOP 3"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="admin-description">Kết quả được chốt lúc {finalResults.capturedAt}.</p>
+                  <Leaderboard entries={finalResults.entries} />
+                </>
+              )}
+            </>
+          )}
+        </section>
+        <footer className="page-footer"><span>THỬ THÁCH LIÊM CHÍNH</span><span>BẢNG KẾT QUẢ ĐÃ CHỐT <b>✳</b></span></footer>
+      </main>
+    );
+  }
 
   return (
     <main className="app-shell">
@@ -339,8 +557,8 @@ export default function App() {
                 <span className="completion-spark">✳</span>
                 <strong>HOÀN THÀNH BỨC TRANH!</strong>
                 <p>{playerName.trim()}, bạn đã xếp đủ {TILE_COUNT} mảnh trong {formatTime(elapsedSeconds)}.</p>
-                <button className="primary-button" onClick={() => setScreen("result")}>
-                  XEM KẾT QUẢ <span>→</span>
+                <button className="primary-button" disabled={isSavingResult} onClick={showResult}>
+                  {isSavingResult ? "ĐANG LƯU KẾT QUẢ..." : <>XEM KẾT QUẢ <span>→</span></>}
                 </button>
               </div>
             </div>
@@ -356,6 +574,7 @@ export default function App() {
           <p className="result-message">
             Chúc mừng <strong>{playerName.trim()}</strong>! Bạn đã hoàn thành {TILE_COUNT} mảnh trong <strong>{formatTime(elapsedSeconds)}</strong>.
           </p>
+          {scoreSubmissionError && <p className="leaderboard-error" role="alert">{scoreSubmissionError}</p>}
           <p className="result-caption">“Tạo ra được xu thế, được phong trào mới là cơ bản.”</p>
           <a className="source-link result-source" href={sourceArticle} target="_blank" rel="noreferrer">Đọc lại tư liệu VTV ↗</a>
           <button className="primary-button replay-button" onClick={replay}>CHƠI LẠI <span>↻</span></button>
