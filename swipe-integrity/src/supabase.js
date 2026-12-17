@@ -2,7 +2,8 @@ import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+const supabaseBaseUrl = supabaseUrl?.replace(/\/rest\/v1\/?$/, "");
+const supabase = supabaseBaseUrl && supabaseKey ? createClient(supabaseBaseUrl, supabaseKey) : null;
 const setupMessage = "Bảng xếp hạng online chưa được cấu hình. Hãy làm theo hướng dẫn Supabase trong README.";
 
 async function findAdmin(userId) {
@@ -63,7 +64,14 @@ export async function requestAdminPasswordReset(email, redirectTo) {
   const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
   if (error) {
     console.error("Supabase không gửi được email đặt lại mật khẩu.", error);
-    return { error: "Không gửi được email đặt lại mật khẩu. Hãy kiểm tra cấu hình email Supabase." };
+    const message = error.message.toLowerCase();
+    if (message.includes("redirect") || message.includes("allowlist") || message.includes("allow list")) {
+      return { error: "Supabase chưa cho phép URL reset. Thêm URL http://localhost:5173/admin/reset-password vào Redirect URLs." };
+    }
+    if (error.status === 429 || message.includes("rate limit") || message.includes("security purposes")) {
+      return { error: "Supabase đang giới hạn gửi email. Chờ một lúc rồi thử lại." };
+    }
+    return { error: `Supabase không gửi được email reset: ${error.message}` };
   }
 
   return { error: "" };
