@@ -334,6 +334,24 @@
 .admin-login .solo-name-field {
   margin-top: 14px;
 }
+.admin-recovery {
+  margin-top: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.admin-notice {
+  margin: 8px 0 0;
+  color: var(--green);
+  font-size: 10px;
+  line-height: 1.6;
+}
 .admin-finish-button {
   margin-top: 20px;
 }

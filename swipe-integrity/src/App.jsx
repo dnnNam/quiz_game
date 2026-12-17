@@ -3,9 +3,11 @@ import { sourceArticle, questionOptions } from "./data.js";
 import {
   fetchLeaderboard,
   getAdminSession,
+  requestAdminPasswordReset,
   signInAdmin,
   signOutAdmin,
   submitLeaderboardScore,
+  updateAdminPassword,
 } from "./supabase.js";
 import "./App.css";
 
@@ -72,6 +74,8 @@ function Leaderboard({ entries, error = "", loading = false }) {
 
 export default function App() {
   const isAdminRoute = window.location.pathname.replace(/\/+$/, "") === "/admin";
+  const isPasswordResetRoute = window.location.pathname.replace(/\/+$/, "") === "/admin/reset-password";
+  const needsAdminAuth = isAdminRoute || isPasswordResetRoute;
   const [screen, setScreen] = useState("question");
   const [answerFeedback, setAnswerFeedback] = useState("");
   const [showHint, setShowHint] = useState(false);
@@ -88,8 +92,15 @@ export default function App() {
   const [finalResults, setFinalResults] = useState(null);
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [finalizationError, setFinalizationError] = useState("");
-  const [adminSession, setAdminSession] = useState({ loading: isAdminRoute, user: null, error: "" });
+  const [adminSession, setAdminSession] = useState({ loading: needsAdminAuth, user: null, error: "" });
   const [adminCredentials, setAdminCredentials] = useState({ email: "", password: "" });
+  const [passwordResetMessage, setPasswordResetMessage] = useState("");
+  const [passwordResetError, setPasswordResetError] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [isRequestingPasswordReset, setIsRequestingPasswordReset] = useState(false);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [passwordResetComplete, setPasswordResetComplete] = useState(false);
   const resultRecordedRef = useRef(false);
   const dragRef = useRef(null);
   const startedAtRef = useRef(null);
@@ -102,7 +113,7 @@ export default function App() {
       : "";
 
   useEffect(() => {
-    if (!isAdminRoute) return undefined;
+    if (!needsAdminAuth) return undefined;
     let active = true;
     getAdminSession()
       .then((result) => {
@@ -121,7 +132,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [isAdminRoute]);
+  }, [needsAdminAuth]);
 
   useEffect(() => {
     if (screen !== "puzzle" || completed || startedAtRef.current === null) return undefined;
@@ -280,6 +291,8 @@ export default function App() {
 
   const handleAdminLogin = async (event) => {
     event.preventDefault();
+    setPasswordResetMessage("");
+    setPasswordResetError("");
     setAdminSession({ loading: true, user: null, error: "" });
     try {
       const result = await signInAdmin(adminCredentials.email.trim(), adminCredentials.password);
@@ -292,6 +305,56 @@ export default function App() {
         user: null,
         error: "Không thể kết nối để đăng nhập. Hãy kiểm tra mạng rồi thử lại.",
       });
+    }
+  };
+
+  const handleSendPasswordReset = async () => {
+    const email = adminCredentials.email.trim();
+    setPasswordResetMessage("");
+    setPasswordResetError("");
+    if (!email) {
+      setPasswordResetError("Nhập email admin trước khi yêu cầu đặt lại mật khẩu.");
+      return;
+    }
+
+    setIsRequestingPasswordReset(true);
+    try {
+      const redirectTo = `${window.location.origin}/admin/reset-password`;
+      const result = await requestAdminPasswordReset(email, redirectTo);
+      if (result.error) {
+        setPasswordResetError(result.error);
+      } else {
+        setPasswordResetMessage("Nếu email hợp lệ, Supabase sẽ gửi link đặt lại mật khẩu.");
+      }
+    } catch (error) {
+      console.error("Không thể yêu cầu đặt lại mật khẩu.", error);
+      setPasswordResetError("Không thể gửi yêu cầu. Hãy kiểm tra kết nối rồi thử lại.");
+    } finally {
+      setIsRequestingPasswordReset(false);
+    }
+  };
+
+  const handlePasswordReset = async (event) => {
+    event.preventDefault();
+    setPasswordResetError("");
+    if (newPassword !== confirmNewPassword) {
+      setPasswordResetError("Hai mật khẩu nhập lại không khớp.");
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const result = await updateAdminPassword(newPassword);
+      if (result.error) {
+        setPasswordResetError(result.error);
+      } else {
+        setPasswordResetComplete(true);
+      }
+    } catch (error) {
+      console.error("Không thể cập nhật mật khẩu admin.", error);
+      setPasswordResetError("Không thể đổi mật khẩu. Hãy thử lại.");
+    } finally {
+      setIsUpdatingPassword(false);
     }
   };
 
@@ -360,6 +423,16 @@ export default function App() {
                   value={adminCredentials.email}
                 />
               </div>
+              <button
+                className="admin-recovery"
+                disabled={isRequestingPasswordReset}
+                onClick={handleSendPasswordReset}
+                type="button"
+              >
+                {isRequestingPasswordReset ? "ĐANG GỬI LINK..." : "QUÊN MẬT KHẨU?"}
+              </button>
+              {passwordResetMessage && <p className="admin-notice" role="status">{passwordResetMessage}</p>}
+              {passwordResetError && <p className="leaderboard-error" role="alert">{passwordResetError}</p>}
               <div className="solo-name-field">
                 <label htmlFor="admin-password">MẬT KHẨU</label>
                 <input
@@ -403,6 +476,72 @@ export default function App() {
           )}
         </section>
         <footer className="page-footer"><span>THỬ THÁCH LIÊM CHÍNH</span><span>BẢNG KẾT QUẢ ĐÃ CHỐT <b>✳</b></span></footer>
+      </main>
+    );
+  }
+
+  if (isPasswordResetRoute) {
+    return (
+      <main className="app-shell">
+        <header className="topline">
+          <div className="brand">
+            <span className="brand-mark">✳</span>
+            <span>THỬ THÁCH <b>LIÊM CHÍNH</b></span>
+          </div>
+          <span className="edition">ĐẶT LẠI MẬT KHẨU</span>
+        </header>
+        <section className="admin-screen">
+          <div className="eyebrow"><span className="eyebrow-dot" /> TÀI KHOẢN ADMIN</div>
+          <h1>Mật khẩu<br /><em>mới.</em></h1>
+          {adminSession.loading ? (
+            <p className="admin-description" role="status">Đang xác minh link...</p>
+          ) : !adminSession.user ? (
+            <>
+              <p className="leaderboard-error" role="alert">
+                {adminSession.error || "Link không hợp lệ hoặc đã hết hạn. Hãy yêu cầu link mới từ trang admin."}
+              </p>
+              <a className="primary-button" href="/admin">QUAY LẠI ĐĂNG NHẬP</a>
+            </>
+          ) : passwordResetComplete ? (
+            <>
+              <p className="admin-description" role="status">Đổi mật khẩu thành công.</p>
+              <a className="primary-button" href="/admin">ĐĂNG NHẬP ADMIN</a>
+            </>
+          ) : (
+            <form className="admin-login" onSubmit={handlePasswordReset}>
+              <p className="admin-description">Nhập mật khẩu mới cho tài khoản admin.</p>
+              <div className="solo-name-field">
+                <label htmlFor="new-admin-password">MẬT KHẨU MỚI</label>
+                <input
+                  autoComplete="new-password"
+                  id="new-admin-password"
+                  minLength={8}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  required
+                  type="password"
+                  value={newPassword}
+                />
+              </div>
+              <div className="solo-name-field">
+                <label htmlFor="confirm-admin-password">NHẬP LẠI MẬT KHẨU</label>
+                <input
+                  autoComplete="new-password"
+                  id="confirm-admin-password"
+                  minLength={8}
+                  onChange={(event) => setConfirmNewPassword(event.target.value)}
+                  required
+                  type="password"
+                  value={confirmNewPassword}
+                />
+              </div>
+              {passwordResetError && <p className="leaderboard-error" role="alert">{passwordResetError}</p>}
+              <button className="primary-button admin-finish-button" disabled={isUpdatingPassword} type="submit">
+                {isUpdatingPassword ? "ĐANG CẬP NHẬT..." : "LƯU MẬT KHẨU MỚI"}
+              </button>
+            </form>
+          )}
+        </section>
+        <footer className="page-footer"><span>THỬ THÁCH LIÊM CHÍNH</span><span>ĐẶT LẠI MẬT KHẨU <b>✳</b></span></footer>
       </main>
     );
   }

@@ -27,6 +27,8 @@ npm run dev
 
 Chỉ dùng anon/publishable key ở frontend; không đưa `service_role` key vào ứng dụng. Vì đây là bảng điểm công khai cho người chơi ẩn danh, điểm gửi từ trình duyệt chưa được xác minh chống gian lận.
 
+Để gửi link đặt lại mật khẩu, vào **Authentication → URL Configuration** trong Supabase. Đặt Site URL thành domain Vercel và thêm các redirect URL `https://<domain-vercel>/admin/reset-password` và `http://localhost:5173/admin/reset-password`. Sau đó dùng **Quên mật khẩu?** trên trang `/admin` để xin link mới.
+
 Trang chốt kết quả nằm tại `/admin` và không có liên kết từ màn hình chơi. Trang yêu cầu đăng nhập bằng tài khoản được thêm vào `leaderboard_admins`. Nút kết thúc lấy top 3 tại thời điểm bấm; những người khác vẫn có thể chơi tiếp. Bảng đã chốt không tự thay đổi.
 
 Ảnh puzzle nằm trong `public/puzzle-reference.png`. Có thể thay ảnh bằng ảnh có cùng thư mục; các mảnh được cắt thành lưới 4 × 6 bằng CSS.

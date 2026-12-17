@@ -57,6 +57,30 @@ export async function signInAdmin(email, password) {
   return { user: data.user, error: "" };
 }
 
+export async function requestAdminPasswordReset(email, redirectTo) {
+  if (!supabase) return { error: setupMessage };
+
+  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+  if (error) {
+    console.error("Supabase không gửi được email đặt lại mật khẩu.", error);
+    return { error: "Không gửi được email đặt lại mật khẩu. Hãy kiểm tra cấu hình email Supabase." };
+  }
+
+  return { error: "" };
+}
+
+export async function updateAdminPassword(password) {
+  if (!supabase) return { error: setupMessage };
+
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) {
+    console.error("Supabase không cập nhật được mật khẩu admin.", error);
+    return { error: "Không đổi được mật khẩu. Hãy kiểm tra mật khẩu mới và thử lại." };
+  }
+
+  return { error: "" };
+}
+
 export async function signOutAdmin() {
   if (!supabase) return { error: setupMessage };
 
