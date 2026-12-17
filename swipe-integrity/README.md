@@ -12,7 +12,7 @@ npm run dev
 ## Cấu hình bảng xếp hạng online
 
 1. Tạo một project Supabase.
-2. Mở SQL Editor trong Supabase và chạy nội dung `supabase/schema.sql`. Nếu đã chạy bản cũ, chạy lại file này để tạo bảng quyền admin.
+2. Mở SQL Editor trong Supabase và chạy nội dung `supabase/schema.sql`. Nếu đã chạy bản cũ, chạy lại file này để cập nhật quyền đọc/gửi điểm cho cả người chơi ẩn danh và tài khoản admin đã đăng nhập.
 3. Sao chép `.env.example` thành `.env.local`, rồi điền Project URL và anon/publishable key từ phần API Settings của project.
 4. Vào **Authentication → Users**, tạo tài khoản email/password cho admin.
 5. Cấp quyền cho email vừa tạo bằng SQL trong Supabase SQL Editor (thay email mẫu):
